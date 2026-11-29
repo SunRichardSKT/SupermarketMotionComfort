@@ -55,3 +55,13 @@
 进店后打开游戏里的统计桌，选择已结束营业日和日期范围，按 **F10**。进度会保留在本次联机会话中，保持统计桌打开即可继续读取。商品多时需要数分钟，可以按 F10 暂停，之后按同键继续；按 F9 也可以随时导出已收到的记录。换日期范围后再按 F10 可补充其他营业日。
 
 逐商品销量、销售额、进货量与进货成本写入 `product-sales-history.csv`，只包含统计桌原生界面允许查询的商品和已返回的日汇总。访客看到的装袋、营业日报、促销、排队商品、员工与玩家手持库存、订单商品及生产库存也会按各自来源纳入快照。装袋事件另见 `checkout-observations.csv`，作用是参考当日动销，实际付款和加入前的当日流水由房主掌握。
+
+## 构建
+
+使用 PowerShell、.NET SDK 和本机游戏文件。把官方 BepInEx 5.4.23.2 Windows x64 ZIP 解压到单独的文件夹，并将路径传给构建脚本。
+
+```powershell
+.\build-release.ps1 -GameDir 'D:\SteamLibrary\steamapps\common\Supermarket Together' -BepInExDir 'D:\Tools\BepInEx'
+```
+
+发布新版时在 `VersionInfo.cs` 修改版本号。把 `dist` 中带版本号的 EXE 以 `SupermarketMotionComfort-Setup.exe` 的名称上传，再上传 Mod ZIP 和 `update.json` 到对应的 `v版本号` GitHub Release。安装器从最新公开 Release 查找更新。

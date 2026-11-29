@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>店铺布局 · Supermarket Together</title>
+<style>
+:root { color-scheme: dark; font-family: "Microsoft YaHei UI", system-ui, sans-serif; color: #e8eef8; background: #101722 }
+body { max-width: 1240px; margin: auto; padding: 26px 20px }
+header { display: flex; align-items: end; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 15px }
+h1 { font-size: 26px; margin: 0 0 6px }
+p { font-size: 14px; line-height: 1.65; margin: 5px 0; color: #b6c5d7 }
+select { appearance: auto; background: #202c3d; color: inherit; border: 1px solid #4c637d; padding: 7px; border-radius: 6px }
+main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(210px, 290px); gap: 14px }
+.map, aside { min-width: 0; background: #172231; border: 1px solid #30445e; border-radius: 10px }
+canvas { display: block; width: 100%; height: clamp(320px, 67vh, 740px); cursor: crosshair }
+aside { padding: 16px; overflow-wrap: anywhere }
+h2 { font-size: 16px; margin: 0 0 8px }
+#details { border-top: 1px solid #30445e; margin-top: 10px; padding-top: 12px; white-space: pre-line }
+#legend { list-style: none; padding: 0; margin: 0; font-size: 14px; line-height: 1.8; color: #d1dfef }
+#legend li { display: flex; align-items: center; gap: 8px }
+#legend i { width: 10px; height: 10px; border-radius: 3px }
+@media (max-width: 720px) { main { grid-template-columns: 1fr } }
+</style>
+<header>
+  <div><h1>店铺布局</h1><p>俯视位置示意 · X+ 向右，Z+ 向上 · 轮廓为可建造范围</p></div>
+  <label>设备类型 <select id="category"><option value="">全部</option></select></label>
+</header>
+<main>
+  <div class="map"><canvas id="map" aria-label="设备坐标示意图"></canvas></div>
+  <aside>
+    <h2>图例</h2>
+    <ul id="legend"></ul>
+    <p id="details">点击地图上的设备查看编号、坐标和货品。</p>
+  </aside>
+</main>
+<script type="application/json" id="data">__STORE_MAP_DATA__</script>
+<script>
+const data = JSON.parse(document.getElementById('data').textContent);
+const names = new Map((data.products || []).map(p => [p.id, p.name]));
+const types = {
+  shelf: ['售卖货架', '#6eb9f0'], storage: ['仓储货架', '#ad9aef'],
+  checkout: ['普通收银台', '#f0b668'], selfCheckout: ['自助收银台', '#fa8b7b'],
+  box: ['地面货箱', '#c2aa83'], entrance: ['入口', '#5ad9a3'],
+  delivery: ['送货点', '#92cf91'], staffRoom: ['员工休息点', '#e88ed9'],
+  recycling: ['回收点', '#98b778'], packing: ['打包台', '#e6d375'],
+  factoryShelf: ['生产商品售卖架', '#5cced7'], factoryStorage: ['生产仓储架', '#64a9ba'],
+  factoryDesk: ['生产工作桌', '#a3d0ec'], factoryStation: ['生产设备', '#4ecab7']
+};
+const canvas = document.getElementById('map');
+const ctx = canvas.getContext('2d');
+const category = document.getElementById('category');
+const legend = document.getElementById('legend');
+const details = document.getElementById('details');
+const objects = data.layout.objects.filter(p => Number.isFinite(p.position.x) && Number.isFinite(p.position.z));
+const limits = [data.layout.buildX, data.layout.buildZ];
+const showBounds = limits.every(range => range.length === 2 && range.every(Number.isFinite) && range[0] !== range[1]);
+let selected = null, plotted = [];
+for (const [key, [label, color]] of Object.entries(types)) {
+  const count = objects.filter(p => p.kind === key).length;
+  if (!count) continue;
+  category.add(new Option(label, key));
+  const li = document.createElement('li');
+  const swatch = document.createElement('i');
+  swatch.style.background = color;
+  li.append(swatch, label + ' · ' + count);
+  legend.append(li);
+}
+
+function render() {
+  const { width, height } = canvas.getBoundingClientRect();
+  if (!width || !height) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.round(width * dpr);
+  canvas.height = Math.round(height * dpr);
+  ctx.scale(dpr, dpr);
+  const xs = objects.map(p => p.position.x);
+  const zs = objects.map(p => p.position.z);
+  if (showBounds) { xs.push(...limits[0]); zs.push(...limits[1]); }
+  if (!xs.length) { xs.push(0); zs.push(0); }
+  const xmin = Math.min(...xs) - 2, xmax = Math.max(...xs) + 2;
+  const zmin = Math.min(...zs) - 2, zmax = Math.max(...zs) + 2;
+  const scale = Math.min((width - 36) / (xmax - xmin), (height - 36) / (zmax - zmin));
+  const x = value => width / 2 + (value - (xmin + xmax) / 2) * scale;
+  const y = value => height / 2 - (value - (zmin + zmax) / 2) * scale;
+  ctx.strokeStyle = '#26384e';
+  ctx.beginPath();
+  const step = Math.max(5, Math.ceil(Math.max(xmax - xmin, zmax - zmin) / 140) * 5);
+  for (let gx = Math.ceil(xmin / step) * step; gx <= xmax; gx += step) {
+    ctx.moveTo(x(gx), 0); ctx.lineTo(x(gx), height);
+  }
+  for (let gz = Math.ceil(zmin / step) * step; gz <= zmax; gz += step) {
+    ctx.moveTo(0, y(gz)); ctx.lineTo(width, y(gz));
+  }
+  ctx.stroke();
+  if (showBounds) {
+    ctx.strokeStyle = '#7288a3';
+    ctx.setLineDash([5, 5]);
+    ctx.strokeRect(x(limits[0][0]), y(limits[1][1]),
+      x(limits[0][1]) - x(limits[0][0]), y(limits[1][0]) - y(limits[1][1]));
+    ctx.setLineDash([]);
+  }
+  plotted = [];
+  for (const p of objects) {
+    if (category.value && p.kind !== category.value) continue;
+    const px = x(p.position.x), py = y(p.position.z);
+    const color = (types[p.kind] || [p.kind, '#bbc9da'])[1];
+    plotted.push({ p, px, py });
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.fillStyle = color;
+    if (p.kind === 'shelf' || p.kind === 'storage' || p.kind === 'checkout' || p.kind === 'selfCheckout') {
+      ctx.rotate((p.yaw || 0) * Math.PI / 180);
+      ctx.fillRect(-3, -5, 6, 10);
+    } else {
+      ctx.beginPath(); ctx.arc(0, 0, p.kind === 'box' ? 2.5 : 4, 0, Math.PI * 2); ctx.fill();
+    }
+    if (p === selected) {
+      ctx.strokeStyle = '#fff';
+      ctx.beginPath(); ctx.arc(0, 0, 10, 0, Math.PI * 2); ctx.stroke();
+    }
+    ctx.restore();
+  }
+}
+
+canvas.addEventListener('click', event => {
+  const candidates = plotted.map(({p, px, py}) =>
+    [Math.hypot(px - event.offsetX, py - event.offsetY), p]).sort((a, b) => a[0] - b[0]);
+  selected = candidates[0]?.[0] <= 14 ? candidates[0][1] : null;
+  let message = '点击地图上的设备查看编号、坐标和货品。';
+  if (selected) {
+    const p = selected;
+    const title = (types[p.kind] || [p.kind])[0];
+    message = title + ' · 地图 #' + p.id + (p.inGameIndex ? ' · 同类设备 #' + p.inGameIndex : '') +
+      '\nX ' + p.position.x + '，Y ' + p.position.y + '，Z ' + p.position.z;
+    if (typeof p.queue === 'number') message += '\n排队 ' + p.queue + ' 人';
+    for (const slot of p.stock || []) message += '\n货位 ' + slot.slot + ' · ' +
+      (names.get(slot.productId) || ('商品 #' + slot.productId)) + ' × ' + slot.units;
+  }
+  details.textContent = message;
+  render();
+});
+category.addEventListener('change', () => { selected = null; details.textContent = '点击设备查看明细。'; render(); });
+new ResizeObserver(render).observe(canvas);
+render();
+</script>
+</html>
