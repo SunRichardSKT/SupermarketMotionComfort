@@ -1,6 +1,6 @@
 # Supermarket Motion Comfort
 
-《Supermarket Together》Steam Windows 版的本地画面 Mod。走动、转身或切镜头时柔和压暗画面边缘，停下后淡出。游戏中间的小白点可用作固定参照。舒适模式还会关闭 URP 动态模糊，并抑制玩家镜头的 Cinemachine 噪声晃动（存在时）。
+《Supermarket Together》Steam Windows 版的本地画面 Mod。走动、转身或切镜头时柔和压暗画面边缘，左右两侧的参照点在固定位置淡入，停下后这两种效果逐渐消失。中心点可作为注视位置。舒适模式还会关闭 URP 动态模糊，并抑制玩家镜头的 Cinemachine 噪声晃动（存在时）。
 
 ## 安装和更新
 
@@ -13,7 +13,8 @@
 | F8 | 开关舒适模式 |
 | Shift + F8 | 循环边缘遮罩强度（关、轻、中、强） |
 | Ctrl + F8 | 开关中心点 |
+| Alt + F8 | 开关左右两侧的参照点 |
 
-默认打开舒适模式、中心点和中档遮罩。设置自动保存在 `BepInEx/config/local.supermarkettogether.motioncomfort.cfg`。日常视野和收银台等独立镜头的视野仍由游戏设置控制。打开菜单和切到其他窗口时会隐藏中心点。
+默认打开舒适模式、边缘参照点、中心点和中档遮罩。参照点可与遮罩一起使用，也可以用 Shift + F8 把遮罩调到「关闭」后单独使用。设置自动保存在 `BepInEx/config/local.supermarkettogether.motioncomfort.cfg`。日常视野和收银台等独立镜头的视野仍由游戏设置控制。打开菜单和切到其他窗口时会隐藏中心点。
 
 已安装 [BepInEx 5（Windows x64）](https://github.com/BepInEx/BepInEx/releases/tag/v5.4.23.2) 的电脑，可以把 ZIP 解压到游戏目录，合并其中的 `BepInEx` 文件夹。安装或移除 Mod 前先退出游戏。卸载时移除 `BepInEx/plugins/SupermarketMotionComfort.dll`。
