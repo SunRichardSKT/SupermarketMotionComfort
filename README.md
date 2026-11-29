@@ -1,2 +1,19 @@
-# SupermarketMotionComfort
-《Supermarket Together》舒适模式 Mod 与 Windows 一键安装更新器
+# Supermarket Motion Comfort
+
+《Supermarket Together》Steam Windows 版的本地画面 Mod。走动、转身或切镜头时柔和压暗画面边缘，停下后淡出。游戏中间的小白点可用作固定参照。舒适模式还会关闭 URP 动态模糊，并抑制玩家镜头的 Cinemachine 噪声晃动（存在时）。
+
+## 安装和更新
+
+退出游戏，下载并双击 [SupermarketMotionComfort-Setup.exe](https://github.com/SunRichardSKT/SupermarketMotionComfort/releases/latest/download/SupermarketMotionComfort-Setup.exe)。安装器会查找 Steam 游戏目录，下载最新 Mod 并校验文件。首次安装会补齐 BepInEx 5。以后每次打开同一个 EXE，都会检查 GitHub 最新版本并按需更新。连不上 GitHub 时，可用「离线安装」安装内置版本。
+
+## 游戏内快捷键
+
+| 快捷键 | 功能 |
+| --- | --- |
+| F8 | 开关舒适模式 |
+| Shift + F8 | 循环边缘遮罩强度（关、轻、中、强） |
+| Ctrl + F8 | 开关中心点 |
+
+默认打开舒适模式、中心点和中档遮罩。设置自动保存在 `BepInEx/config/local.supermarkettogether.motioncomfort.cfg`。日常视野和收银台等独立镜头的视野仍由游戏设置控制。打开菜单和切到其他窗口时会隐藏中心点。
+
+已安装 [BepInEx 5（Windows x64）](https://github.com/BepInEx/BepInEx/releases/tag/v5.4.23.2) 的电脑，可以把 ZIP 解压到游戏目录，合并其中的 `BepInEx` 文件夹。安装或移除 Mod 前先退出游戏。卸载时移除 `BepInEx/plugins/SupermarketMotionComfort.dll`。
