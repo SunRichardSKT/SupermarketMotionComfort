@@ -78,12 +78,19 @@ namespace SupermarketMotionComfort
         internal static int UnitsForAction(bool pickup, bool highLatency, int sourceUnits, int space,
             int boxCount, int boxSize, int expectedInBox, int boxProduct, int wantedProduct)
         {
-            if (boxCount < 0 || boxCount != expectedInBox || boxSize <= 0 || boxCount > boxSize ||
+            if (expectedInBox < 0 || boxCount < expectedInBox || boxSize <= 0 || boxCount > boxSize ||
                 (boxCount > 0 && boxProduct != wantedProduct))
                 return 0;
-            return Math.Min(highLatency ? 5 : 1, pickup
+            int batchLimit = highLatency ? 5 : 1;
+            int nativeBatch = Math.Min(batchLimit, pickup
                 ? Math.Min(Math.Max(0, sourceUnits), boxSize - boxCount)
                 : Math.Min(boxCount, Math.Max(0, space)));
+            // A mixed box can only deliver whole native batches unless the target fills exactly.
+            int afterPickup = expectedInBox + nativeBatch;
+            if (pickup && boxCount > expectedInBox && space > afterPickup && afterPickup % batchLimit != 0)
+                return 0;
+            // The native drop takes a whole batch. Leave any pre-existing units in the box.
+            return pickup || nativeBatch <= expectedInBox ? nativeBatch : 0;
         }
     }
 }

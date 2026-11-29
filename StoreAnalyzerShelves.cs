@@ -77,7 +77,7 @@ namespace SupermarketMotionComfort
             var permission = local ? local.GetComponent<PlayerPermissions>() : null;
             GUILayout.Label(!permission || !permission.RequestRP() ? "当前房间的补货权限未开放，可以浏览和规划。"
                 : shelfTransfer.Paused ? "快捷搬运已暂停。可继续用原键取放，并核对货位库存。"
-                : shelfTransfer.Ready ? $"拿空箱后对准标记的货位，按住 {shelfTransferKey.Value} 快速搬运。橙色取货，绿色上架。"
+                : shelfTransfer.Ready ? $"拿空箱或装有同款的未满箱，对准货位后按住 {shelfTransferKey.Value}。橙色取货，绿色上架。"
                 : "拿空箱，按游戏原键从橙色货位搬到绿色货位。", caption);
 
             if (shelfPlan == null)
@@ -237,7 +237,7 @@ namespace SupermarketMotionComfort
             var camera = Camera.main;
             if (!equipment || !equipment.netIdentity || !equipment.isLocalPlayer || equipment.equippedItem != 1 || !equipment.instantiatedOBJ)
             {
-                shelfStatus = "先拿一个普通空箱，再按住快捷键。";
+                shelfStatus = "先拿一个普通箱子，再按住快捷键。";
                 return;
             }
             if (!camera || !Physics.Raycast(camera.transform.position, camera.transform.forward, out var hit, 4f, equipment.interactableMask) ||
@@ -255,9 +255,23 @@ namespace SupermarketMotionComfort
                 beforeBox, move.Item.BoxSize, expectedInBox, equipment.extraParameter1, move.Item.Id);
             if (units == 0)
             {
-                shelfStatus = beforeBox != expectedInBox || (beforeBox > 0 && equipment.extraParameter1 != move.Item.Id)
-                    ? "箱中货物和本项未对上，请先核对。"
-                    : pickup && beforeBox > 0 ? "前往绿色货位放货。" : "继续从橙色货位取货。";
+                if (beforeBox > 0 && equipment.extraParameter1 != move.Item.Id)
+                    shelfStatus = $"这次搬的是{move.Item.Name}，请换空箱或同款箱。";
+                else if (beforeBox < expectedInBox)
+                    shelfStatus = $"本项还有 {expectedInBox} 件待上架，手里只有 {beforeBox} 件。请核对箱子。";
+                else if (pickup)
+                {
+                    int canPlace = ShelfTransfer.UnitsForAction(false, highLatency, fromUnits, capacity - toUnits,
+                        beforeBox, move.Item.BoxSize, expectedInBox, equipment.extraParameter1, move.Item.Id);
+                    shelfStatus = canPlace > 0 ? "先前往绿色货位放货。"
+                        : highLatency && beforeBox > expectedInBox && (expectedInBox > 0 || beforeBox < move.Item.BoxSize)
+                            ? "本箱放不出完整批次。可换空箱或关闭高延迟模式。"
+                            : "箱子已满，请换一个未装满的箱子。";
+                }
+                else if (expectedInBox == 0)
+                    shelfStatus = "先从橙色货位取本项货物。";
+                else
+                    shelfStatus = "这批会放出箱中原有同款。关闭高延迟模式后可逐件放。";
                 return;
             }
             if (shelf.netId != 0 && GameCanvas.Instance && AchievementsManager.Instance && StatisticsManager.Instance)
