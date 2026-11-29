@@ -16,6 +16,7 @@ namespace SupermarketMotionComfort
         private static readonly Color PlaceColor = new Color(.41f, .91f, .75f);
         private readonly HashSet<ShelfArrangement.Move> completedShelfMoves = new HashSet<ShelfArrangement.Move>();
         private readonly ShelfTransfer shelfTransfer = new ShelfTransfer();
+        private readonly HostShelfArrangement hostShelfArrangement = new HostShelfArrangement();
         private ShelfArrangement.Plan shelfPlan;
         private ShelfArrangement.Move guidedMove;
         private GameData shelfPlanRoom;
@@ -23,7 +24,7 @@ namespace SupermarketMotionComfort
         private GameData shelfTransferRoom;
         private NetworkConnection shelfTransferConnection;
         private ConfigEntry<KeyCode> shelfTransferKey;
-        private bool reuseEmptyLabels, showCompletedMoves;
+        private bool reuseEmptyLabels, showCompletedMoves, applyShelfPlanRequested;
         private static readonly string[] ShelfTabs = { "整理方案", "商品目录" };
         private int shelfTab;
         private bool shelfGuideReady;
@@ -61,16 +62,8 @@ namespace SupermarketMotionComfort
             GUILayout.BeginHorizontal();
             bool enabled = GUI.enabled;
             GUI.enabled = enabled && !shelfTransfer.Waiting;
-            if (GUILayout.Button(shelfPlan == null ? "生成全店方案" : "重新规划", primary, GUILayout.Width(150), GUILayout.Height(34)) && SafeRefresh())
-            {
-                ClearShelfPlan();
-                shelfPlan = ShelfArrangement.Generate(data.Snapshot.Layout, data.Products, reuseEmptyLabels);
-                shelfPlanRoom = GameData.Instance;
-                shelfPlanConnection = NetworkClient.connection;
-                page = 0;
-                scroll = Vector2.zero;
-                message = "";
-            }
+            if (GUILayout.Button(shelfPlan == null ? "生成全店方案" : "重新规划", primary, GUILayout.Width(150), GUILayout.Height(34)))
+                GenerateShelfPlan(GameData.Instance);
             GUI.enabled = enabled && next != null && !shelfTransfer.Waiting;
             if (GUILayout.Button(guidedMove == null ? "开始指引" : "继续当前", GUILayout.Width(116), GUILayout.Height(34)))
                 StartShelfGuide(guidedMove ?? next);
@@ -90,6 +83,19 @@ namespace SupermarketMotionComfort
             }
             GUI.enabled = enabled;
             GUILayout.EndHorizontal();
+
+            var game = GameData.Instance;
+            if (HostShelfArrangement.IsHost(game))
+            {
+                string unavailable = hostShelfArrangement.BlockReason(game);
+                GUILayout.BeginHorizontal();
+                GUI.enabled = enabled && unavailable == null && !shelfTransfer.Waiting && !applyShelfPlanRequested;
+                if (GUILayout.Button("一键整理全店", primary, GUILayout.Width(150), GUILayout.Height(34)))
+                    applyShelfPlanRequested = true;
+                GUI.enabled = enabled;
+                GUILayout.Label(unavailable ?? "按当前库存计算并应用方案，自动归位和合并同款。", caption);
+                GUILayout.EndHorizontal();
+            }
 
             var local = FirstPersonController.Instance;
             var permission = local ? local.GetComponent<PlayerPermissions>() : null;
@@ -179,6 +185,48 @@ namespace SupermarketMotionComfort
         private static string Address(StoreSnapshot.MapItem shelf, int slot) =>
             $"货架 #{shelf.InGameIndex ?? shelf.Id} · {slot} 号位";
 
+        private bool GenerateShelfPlan(GameData game)
+        {
+            if (!SafeRefresh())
+                return false;
+            var plan = ShelfArrangement.Generate(data.Snapshot.Layout, data.Products, reuseEmptyLabels);
+            ClearShelfPlan();
+            shelfPlan = plan;
+            shelfPlanRoom = game;
+            shelfPlanConnection = NetworkClient.connection;
+            page = 0;
+            scroll = Vector2.zero;
+            message = "";
+            return true;
+        }
+
+        private void ApplyHostShelfPlan(GameData game)
+        {
+            string unavailable = hostShelfArrangement.BlockReason(game);
+            if (unavailable != null || shelfTransfer.Waiting)
+            {
+                message = unavailable ?? "正在等游戏确认上一步搬运。";
+                return;
+            }
+            if (!GenerateShelfPlan(game))
+                return;
+            var moves = shelfPlan.Moves;
+            if (moves.Length == 0)
+            {
+                message = "当前库存没有可执行的整理项。";
+                return;
+            }
+            if (!hostShelfArrangement.Apply(game, moves, out string error))
+            {
+                message = error;
+                return;
+            }
+            completedShelfMoves.UnionWith(moves);
+            SafeRefresh();
+            int racks = moves.SelectMany(move => new[] { move.From.NetId, move.To.NetId }).Distinct().Count();
+            message = $"已整理 {racks} 架 · 完成 {moves.Length} 项 · 移动 {moves.Sum(move => move.Units)} 件。";
+        }
+
         private void StartShelfGuide(ShelfArrangement.Move move)
         {
             if (move == null || !move.Ready(completedShelfMoves))
@@ -197,6 +245,7 @@ namespace SupermarketMotionComfort
             shelfPlanRoom = null;
             shelfPlanConnection = null;
             completedShelfMoves.Clear();
+            applyShelfPlanRequested = false;
             shelfStatus = "";
         }
 
@@ -212,6 +261,20 @@ namespace SupermarketMotionComfort
             }
             float now = Time.unscaledTime;
             shelfTransfer.Tick(now);
+            hostShelfArrangement.Tick(game);
+            if (applyShelfPlanRequested)
+            {
+                applyShelfPlanRequested = false;
+                if (visible == this && room == game)
+                {
+                    try { ApplyHostShelfPlan(game); }
+                    catch (Exception error)
+                    {
+                        message = "一键整理遇到错误，请刷新库存并查看 Mod 日志。";
+                        log.LogWarning(error);
+                    }
+                }
+            }
             if (shelfPlan == null)
                 return;
             if (!NetworkClient.ready || shelfPlanRoom != game || !ReferenceEquals(shelfPlanConnection, connection))
@@ -320,7 +383,7 @@ namespace SupermarketMotionComfort
             }
         }
 
-        private static bool TryShelfSlot(StoreSnapshot.MapItem item, int slot, out Data_Container shelf, out int product, out int units)
+        internal static bool TryShelfSlot(StoreSnapshot.MapItem item, int slot, out Data_Container shelf, out int product, out int units)
         {
             shelf = item.NetId.HasValue && NetworkClient.spawned.TryGetValue(item.NetId.Value, out var identity) && identity
                 ? identity.GetComponent<Data_Container>() : null;
@@ -342,7 +405,7 @@ namespace SupermarketMotionComfort
             return true;
         }
 
-        private static int? CurrentCapacity(ShelfArrangement.Move move, Data_Container destination)
+        internal static int? CurrentCapacity(ShelfArrangement.Move move, Data_Container destination)
         {
             var shape = new ShelfDimensions
             {
