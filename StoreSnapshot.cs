@@ -527,7 +527,7 @@ namespace SupermarketMotionComfort
             ? (float?)Math.Round(value.Value, 2) : null;
         private static bool Present(string text) => !string.IsNullOrWhiteSpace(text);
         private static string CleanName(string name) => name.Replace("(Clone)", "").Trim();
-        private static string Local(string key)
+        internal static string Local(string key)
         {
             var language = LocalizationManager.instance;
             if (!Present(key))

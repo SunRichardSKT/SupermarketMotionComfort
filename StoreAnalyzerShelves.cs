@@ -24,6 +24,8 @@ namespace SupermarketMotionComfort
         private NetworkConnection shelfTransferConnection;
         private ConfigEntry<KeyCode> shelfTransferKey;
         private bool reuseEmptyLabels, showCompletedMoves;
+        private static readonly string[] ShelfTabs = { "整理方案", "商品目录" };
+        private int shelfTab;
         private bool shelfGuideReady;
         private float nextShelfCheck;
         private string shelfStatus;
@@ -38,8 +40,24 @@ namespace SupermarketMotionComfort
 
         private void Shelves()
         {
+            int requested = GUILayout.Toolbar(shelfTab, ShelfTabs, GUILayout.Width(246), GUILayout.Height(29));
+            if (requested != shelfTab)
+            {
+                shelfTab = requested;
+                filter = "";
+                page = 0;
+                scroll = Vector2.zero;
+            }
+            GUILayout.Space(7);
+            if (shelfTab == 1)
+            {
+                ShelfDirectory();
+                return;
+            }
+
             var remaining = shelfPlan?.Moves.Where(move => !completedShelfMoves.Contains(move)).ToArray()
                 ?? Array.Empty<ShelfArrangement.Move>();
+            var next = remaining.FirstOrDefault(move => move.Ready(completedShelfMoves));
             GUILayout.BeginHorizontal();
             bool enabled = GUI.enabled;
             GUI.enabled = enabled && !shelfTransfer.Waiting;
@@ -53,9 +71,9 @@ namespace SupermarketMotionComfort
                 scroll = Vector2.zero;
                 message = "";
             }
-            GUI.enabled = enabled && remaining.Length > 0 && !shelfTransfer.Waiting;
+            GUI.enabled = enabled && next != null && !shelfTransfer.Waiting;
             if (GUILayout.Button(guidedMove == null ? "开始指引" : "继续当前", GUILayout.Width(116), GUILayout.Height(34)))
-                StartShelfGuide(guidedMove ?? remaining[0]);
+                StartShelfGuide(guidedMove ?? next);
             GUI.enabled = enabled && guidedMove != null;
             if (GUILayout.Button("暂停指引", GUILayout.Width(110), GUILayout.Height(34)))
             {
@@ -83,27 +101,36 @@ namespace SupermarketMotionComfort
             if (shelfPlan == null)
             {
                 GUILayout.Space(8);
-                GUILayout.Label("生成方案后，可以选择要先搬的商品。", note);
+                GUILayout.Label("根据店里的现有陈列划分区域，再找同款可合并和需要归位的商品。", note);
                 return;
             }
 
             int total = shelfPlan.Moves.Length;
             GUILayout.Space(7);
             GUILayout.BeginHorizontal();
-            Metric("已有货架", $"{shelfPlan.Shelves} 架");
+            Metric("货架 / 已识别分区", $"{shelfPlan.Shelves} 架 / {shelfPlan.Areas} 区");
             Metric("空白 / 空标签货位", $"{shelfPlan.EmptyRows} / {shelfPlan.ReservedRows}");
             Metric("已完成", $"{completedShelfMoves.Count} / {total} 项");
-            Metric("待搬数量", $"{shelfPlan.Moves.Where(move => !completedShelfMoves.Contains(move)).Sum(move => move.Units)} 件");
+            Metric("待搬数量 / 估算箱次", $"{remaining.Sum(move => move.Units)} 件 / {remaining.Sum(move => move.Trips)} 箱次");
             GUILayout.EndHorizontal();
+            if (shelfPlan.Remaining.Length > 0)
+            {
+                var hints = shelfPlan.Remaining.Select(need => $"{need.Area}（{ShelfCatalog.Fixture(need.Container)}" +
+                    (need.MixedProducts > 0 ? $"，待归位 {need.MixedProducts} 种" : "") +
+                    (need.Unassigned > 0 ? $"，未分配 {need.Unassigned} 种" : "") + "）");
+                GUILayout.Label(string.Join(" · ", hints), caption);
+            }
+            if (shelfPlan.UnknownProducts > 0)
+                GUILayout.Label($"有 {shelfPlan.UnknownProducts} 种商品待归类。可查看目录中的架型。", caption);
             if (total == 0)
             {
-                GUILayout.Label("当前摆放没有找到能改善分类且放得下的目标货位。", note);
+                GUILayout.Label(shelfPlan.Remaining.Length > 0 ? "需要为上面的品类腾出匹配货位。" : "当前方案没有建议搬运的货位。", note);
                 return;
             }
 
             GUILayout.Space(6);
             GUILayout.BeginHorizontal();
-            GUILayout.Label("商品 / 货架编号", caption, GUILayout.Width(122));
+            GUILayout.Label("商品 / 分区 / 货架号", caption, GUILayout.Width(150));
             Search(205);
             bool show = GUILayout.Toggle(showCompletedMoves, "显示已完成");
             if (show != showCompletedMoves)
@@ -113,25 +140,29 @@ namespace SupermarketMotionComfort
             GUILayout.EndHorizontal();
             string search = filter.Trim();
             var rows = shelfPlan.Moves.Where(move => (showCompletedMoves || !completedShelfMoves.Contains(move)) &&
-                (search.Length == 0 || Match(move.Item) || ShelfMatches(move.From, search) || ShelfMatches(move.To, search))).ToArray();
+                (search.Length == 0 || Match(move.Item) || ShelfMatches(move.From, search) || ShelfMatches(move.To, search) ||
+                    MatchesShelfText(move.Area, search) || MatchesShelfText(move.Family, search))).ToArray();
             var visibleRows = Page(rows);
             if (rows.Length == 0)
                 GUILayout.Label(remaining.Length == 0 ? "这份方案的任务已全部完成。" : "没有符合筛选条件的任务。", note);
             foreach (var move in visibleRows)
             {
-                string description = move.Merge ? "合并同款"
-                    : move.BeforeProduct >= 0 && move.BeforeProduct != move.Item.Id ? "改用空标签" : "按相似商品归位";
+                string description = move.Reason == ShelfArrangement.MoveReason.Merge ? "合并同款"
+                    : move.Reason == ShelfArrangement.MoveReason.Family ? "同类集中" : "按分区归位";
+                bool ready = move.Ready(completedShelfMoves);
                 GUILayout.BeginHorizontal(card);
                 GUILayout.BeginVertical(GUILayout.Width(265));
-                GUILayout.Label(move.Item.Name, note);
-                GUILayout.Label($"{move.Units} 件 · {description}", caption);
+                GUILayout.Label($"{move.Sequence}. {move.Item.Name}", note);
+                GUILayout.Label($"{move.Area ?? "待归类"} · {move.Units} 件 · {move.Trips} 箱次 · {description}", caption);
                 GUILayout.EndVertical();
-                GUILayout.Label($"取货\n{Address(move.From, move.FromSlot)}", note, GUILayout.Width(158));
+                GUILayout.Label($"取货\n{Address(move.From, move.FromSlot)}" + (move.ClearSourceLabel ? "\n空位可清旧标签" : ""), note, GUILayout.Width(158));
                 GUILayout.Label($"上架\n{Address(move.To, move.ToSlot)}", note, GUILayout.Width(158));
                 GUILayout.FlexibleSpace();
                 GUI.enabled = enabled && !shelfTransfer.Waiting;
                 if (completedShelfMoves.Contains(move))
                     GUILayout.Label("已完成", caption, GUILayout.Width(100));
+                else if (!ready)
+                    GUILayout.Label("等待前置步骤", caption, GUILayout.Width(100));
                 else if (GUILayout.Button(move == guidedMove ? "继续" : "安排这项", GUILayout.Width(100), GUILayout.Height(33)))
                     StartShelfGuide(move);
                 GUI.enabled = enabled;
@@ -142,11 +173,16 @@ namespace SupermarketMotionComfort
         private static bool ShelfMatches(StoreSnapshot.MapItem shelf, string search) =>
             (shelf.InGameIndex ?? shelf.Id).ToString() == search.TrimStart('#');
 
+        private static bool MatchesShelfText(string value, string search) =>
+            value?.IndexOf(search, StringComparison.CurrentCultureIgnoreCase) >= 0;
+
         private static string Address(StoreSnapshot.MapItem shelf, int slot) =>
             $"货架 #{shelf.InGameIndex ?? shelf.Id} · {slot} 号位";
 
         private void StartShelfGuide(ShelfArrangement.Move move)
         {
+            if (move == null || !move.Ready(completedShelfMoves))
+                return;
             guidedMove = move;
             nextShelfCheck = 0;
             shelfGuideReady = false;
@@ -213,8 +249,7 @@ namespace SupermarketMotionComfort
                 shelfTransfer.IsStockConfirmed(move.To.NetId, move.ToSlot))
             {
                 completedShelfMoves.Add(move);
-                guidedMove = shelfPlan.Moves.SkipWhile(candidate => candidate != move).Skip(1)
-                    .Concat(shelfPlan.Moves).FirstOrDefault(candidate => !completedShelfMoves.Contains(candidate));
+                guidedMove = shelfPlan.Moves.FirstOrDefault(candidate => !completedShelfMoves.Contains(candidate) && candidate.Ready(completedShelfMoves));
                 shelfStatus = guidedMove != null ? "已核对上一项数量，进入下一项。" : "货架整理已完成。";
                 message = shelfStatus;
                 return;

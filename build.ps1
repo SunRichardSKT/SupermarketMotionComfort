@@ -27,6 +27,7 @@ $compilerArgs = @(
     '/nologo', '/target:library', '/nostdlib+', '/langversion:9', '/optimize+', "/out:$dll"
     "/reference:$loader\BepInEx.dll", "/reference:$loader\0Harmony.dll"
     "/resource:$PSScriptRoot\StoreMap.html,SupermarketMotionComfort.StoreMap.html"
+    "/resource:$PSScriptRoot\ProductSections.tsv,SupermarketMotionComfort.ProductSections.tsv"
 )
 $sources = Get-ChildItem -LiteralPath $PSScriptRoot -File -Filter '*.cs' | Select-Object -ExpandProperty FullName
 & $dotnet $compiler @compilerArgs @references @sources

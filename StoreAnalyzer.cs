@@ -438,7 +438,7 @@ namespace SupermarketMotionComfort
             {
                 Rect rect = GUILayoutUtility.GetLastRect();
                 GUI.Label(new Rect(rect.x + 8, rect.y + 4, rect.width - 16, rect.height - 4),
-                    tab == 6 ? "名称或货架号" : "搜索商品", caption);
+                    tab == 6 ? (shelfTab == 1 ? "名称、商品 ID 或分区" : "名称、分区或货架号") : "搜索商品", caption);
             }
         }
 
