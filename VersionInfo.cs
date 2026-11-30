@@ -4,7 +4,7 @@ namespace SupermarketMotionComfort
 {
     internal static class Product
     {
-        public const string Version = "1.8.0";
+        public const string Version = "1.9.0";
         public const string Repository = "SunRichardSKT/SupermarketMotionComfort";
         public const string Releases = "https://github.com/" + Repository + "/releases/";
     }

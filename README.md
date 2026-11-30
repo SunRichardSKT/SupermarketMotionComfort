@@ -14,6 +14,7 @@
 | Shift + F8 | 循环边缘遮罩强度（关、轻、中、强） |
 | Ctrl + F8 | 开关中心点 |
 | Alt + F8 | 开关左右两侧的参照点 |
+| Ctrl + Shift + F8 | 打开第一人称视角高度设置 |
 | F7 | 开关游戏内经营面板 |
 | 按住 F6 | 指引中对准货位，用手中的箱子快速取放 |
 | F9 | 导出当前店铺快照 |
@@ -21,6 +22,8 @@
 | F10 | 联机访客打开统计桌后，开始或暂停读取选定日期范围 |
 
 默认打开舒适模式、边缘参照点、中心点和中档遮罩。参照点可与遮罩一起使用，也可以用 Shift + F8 把遮罩调到「关闭」后单独使用。设置自动保存在 `BepInEx/config/local.supermarkettogether.motioncomfort.cfg`。日常视野和收银台等独立镜头的视野仍由游戏设置控制。打开菜单和切到其他窗口时会隐藏中心点。
+
+在店内按 **Ctrl + Shift + F8** 调节视角高度。可比原视角降低最多 60 厘米，或升高最多 25 厘米。拖动滑条时实时预览，「恢复原高」回到 0 厘米，「完成」保存。单人和联机均可调节自己的第一人称视角，角色模型、碰撞体和其他玩家的视角保持原样。
 
 已安装 [BepInEx 5（Windows x64）](https://github.com/BepInEx/BepInEx/releases/tag/v5.4.23.2) 的电脑，可以把 ZIP 解压到游戏目录，合并其中的 `BepInEx` 文件夹。安装或移除 Mod 前先退出游戏。卸载时移除 `BepInEx/plugins/SupermarketMotionComfort.dll`。
 

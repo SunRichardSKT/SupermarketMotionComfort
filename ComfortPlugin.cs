@@ -5,8 +5,10 @@ using BepInEx;
 using BepInEx.Configuration;
 using Cinemachine;
 using HarmonyLib;
+using HutongGames.PlayMaker;
 using StarterAssets;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.Rendering.Universal;
 using UnityEngine.UI;
 
@@ -26,6 +28,7 @@ namespace SupermarketMotionComfort
         private ConfigEntry<bool> disableMotionBlur;
         private ConfigEntry<bool> disableCameraNoise;
         private ConfigEntry<int> strength;
+        private ConfigEntry<int> cameraHeightSetting;
         private ConfigEntry<KeyCode> toggleKey;
         private ConfigEntry<KeyCode> reportKey;
         private ConfigEntry<KeyCode> statisticsKey;
@@ -37,6 +40,12 @@ namespace SupermarketMotionComfort
         private Harmony harmony;
         private Camera playerCamera;
         private CustomCameraController cameraController;
+        private CameraHeight cameraHeight;
+        private FsmBool cameraHeightOptions;
+        private EventSystem cameraHeightEvents;
+        private bool cameraHeightEventsEnabled;
+        private int cameraHeightPreview;
+        private GUIStyle heightLabel, heightHeading, heightButton;
         private GameObject overlay;
         private RawImage edges;
         private Texture2D edgeTexture;
@@ -68,8 +77,11 @@ namespace SupermarketMotionComfort
                 "Fade in stationary reference dots at both edges when the camera moves.");
             disableMotionBlur = Config.Bind("Comfort", "DisableMotionBlur", true, "Disable URP motion blur.");
             disableCameraNoise = Config.Bind("Comfort", "DisableCameraNoise", true, "Suppress Cinemachine noise on the player view.");
+            cameraHeightSetting = Config.Bind("Comfort", "CameraHeightOffsetCm", 0,
+                new ConfigDescription("Vertical offset of the local first-person view in centimeters.",
+                    new AcceptableValueRange<int>(CameraHeight.Minimum, CameraHeight.Maximum)));
             toggleKey = Config.Bind("Controls", "ToggleKey", KeyCode.F8,
-                "Shift cycles edge dimming. Ctrl toggles the center dot. Alt toggles edge reference dots.");
+                "Shift cycles edge dimming. Ctrl toggles the center dot. Alt toggles edge reference dots. Ctrl+Shift opens view height.");
             reportKey = Config.Bind("Reports", "ExportKey", KeyCode.F9,
                 "Export a store snapshot for AI. Shift opens the newest finished report folder.");
             statisticsKey = Config.Bind("Reports", "StatisticsDeskKey", KeyCode.F10,
@@ -124,11 +136,28 @@ namespace SupermarketMotionComfort
         private void Update()
         {
             analyzer.Tick();
-            if (Application.isFocused && Input.GetKeyDown(analyzerKey.Value))
-                analyzer.Toggle(ShowReportStatus);
-            UpdateReport();
-            if (StoreAnalyzer.IsOpen)
+            bool heightKey = Application.isFocused && Input.GetKeyDown(toggleKey.Value) &&
+                (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl)) &&
+                (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift));
+            if (cameraHeightOptions != null && (!cameraHeight || !cameraHeight.IsFirstPerson() ||
+                heightKey || Input.GetKeyDown(KeyCode.Escape)))
+            {
+                CloseCameraHeight();
                 return;
+            }
+            if (Application.isFocused && Input.GetKeyDown(analyzerKey.Value))
+            {
+                CloseCameraHeight();
+                analyzer.Toggle(ShowReportStatus);
+            }
+            UpdateReport();
+            if (StoreAnalyzer.IsOpen || cameraHeightOptions != null)
+                return;
+            if (heightKey)
+            {
+                OpenCameraHeight();
+                return;
+            }
             if (!Input.GetKeyDown(toggleKey.Value))
                 return;
 
@@ -230,6 +259,103 @@ namespace SupermarketMotionComfort
             messageUntil = Time.unscaledTime + 2f;
         }
 
+        private void BindCameraHeight()
+        {
+            var camera = cameraController ? cameraController.cineVCamera : null;
+            if (cameraHeight && (!camera || cameraHeight.gameObject != camera.gameObject))
+                ReleaseCameraHeight();
+            if (!camera)
+                return;
+            if (!cameraHeight)
+                cameraHeight = camera.gameObject.AddComponent<CameraHeight>();
+            cameraHeight.Controller = cameraController;
+            cameraHeight.Centimeters = cameraHeightOptions == null ? cameraHeightSetting.Value : cameraHeightPreview;
+            cameraHeight.UpdateEquipment();
+        }
+
+        private void ReleaseCameraHeight()
+        {
+            if (!cameraHeight)
+                return;
+            cameraHeight.RestoreEquipment();
+            cameraHeight.Centimeters = 0;
+            cameraHeight.enabled = false;
+            Destroy(cameraHeight);
+            cameraHeight = null;
+        }
+
+        private void OpenCameraHeight()
+        {
+            var options = FsmVariables.GlobalVariables.FindFsmBool("InOptions");
+            if (!cameraHeight || !cameraHeight.IsFirstPerson() || options == null || options.Value ||
+                Cursor.visible || Cursor.lockState != CursorLockMode.Locked)
+            {
+                ShowMessage("请在店内第一人称视角调整高度。", false);
+                return;
+            }
+            cameraHeightPreview = cameraHeightSetting.Value;
+            cameraHeightOptions = options;
+            options.Value = true;
+            cameraHeightEvents = EventSystem.current;
+            if (cameraHeightEvents)
+            {
+                cameraHeightEventsEnabled = cameraHeightEvents.enabled;
+                cameraHeightEvents.enabled = false;
+            }
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
+        }
+
+        private void CloseCameraHeight()
+        {
+            if (cameraHeightOptions == null)
+                return;
+            cameraHeightOptions.Value = false;
+            cameraHeightOptions = null;
+            if (cameraHeightEvents)
+                cameraHeightEvents.enabled = cameraHeightEventsEnabled;
+            cameraHeightEvents = null;
+            if (cameraHeight && cameraHeight.IsFirstPerson())
+            {
+                Cursor.lockState = CursorLockMode.Locked;
+                Cursor.visible = false;
+            }
+            cameraHeightSetting.Value = cameraHeightPreview;
+        }
+
+        private void EnsureMessageFont()
+        {
+            if (!messageFont)
+                messageFont = Font.CreateDynamicFontFromOSFont(new[] { "Microsoft YaHei UI", "Microsoft YaHei", "SimHei" }, 22);
+        }
+
+        private void DrawCameraHeight()
+        {
+            if (heightLabel == null)
+            {
+                EnsureMessageFont();
+                heightLabel = new GUIStyle(GUI.skin.label) { font = messageFont, fontSize = 16 };
+                heightHeading = new GUIStyle(heightLabel) { fontSize = 22, fontStyle = FontStyle.Bold };
+                heightButton = new GUIStyle(GUI.skin.button) { font = messageFont, fontSize = 15 };
+            }
+            Color color = GUI.color;
+            float width = Mathf.Min(420, Screen.width - 24);
+            var panel = new Rect((Screen.width - width) * .5f, Screen.height - 154, width, 132);
+            GUI.color = new Color(.04f, .06f, .08f, .94f);
+            GUI.DrawTexture(panel, Texture2D.whiteTexture);
+            GUI.color = Color.white;
+            GUI.Label(new Rect(panel.x + 18, panel.y + 11, width - 36, 30), "视角高度", heightHeading);
+            string height = cameraHeightPreview == 0 ? "原始高度" : $"{cameraHeightPreview:+0;-0} 厘米";
+            GUI.Label(new Rect(panel.x + 18, panel.y + 44, 98, 24), height, heightLabel);
+            cameraHeightPreview = Mathf.RoundToInt(GUI.HorizontalSlider(new Rect(panel.x + 120, panel.y + 49, width - 142, 18),
+                cameraHeightPreview, CameraHeight.Minimum, CameraHeight.Maximum));
+            if (GUI.Button(new Rect(panel.x + 18, panel.y + 85, 108, 30), "恢复原高", heightButton))
+                cameraHeightPreview = 0;
+            if (GUI.Button(new Rect(panel.xMax - 114, panel.y + 85, 96, 30), "完成", heightButton))
+                CloseCameraHeight();
+            GUI.color = color;
+        }
+
         private void LateUpdate()
         {
             Camera main = Camera.main;
@@ -241,6 +367,7 @@ namespace SupermarketMotionComfort
                 if (cameraController)
                     Logger.LogInfo("Attached to the store camera.");
             }
+            BindCameraHeight();
 
             var player = FirstPersonController.Instance;
             bool playing = IsActive && cameraController && cameraController.isActiveAndEnabled &&
@@ -412,6 +539,11 @@ namespace SupermarketMotionComfort
         {
             analyzer?.Draw();
             analyzer?.DrawShelfGuide();
+            if (cameraHeightOptions != null && Application.isFocused)
+            {
+                DrawCameraHeight();
+                return;
+            }
             if (Event.current.type != EventType.Repaint || !Application.isFocused)
                 return;
 
@@ -432,7 +564,7 @@ namespace SupermarketMotionComfort
                 int fontSize = Mathf.Clamp(Mathf.RoundToInt(Screen.height / 45f), 16, 30);
                 if (messageStyle == null)
                 {
-                    messageFont = Font.CreateDynamicFontFromOSFont(new[] { "Microsoft YaHei UI", "Microsoft YaHei", "SimHei" }, 22);
+                    EnsureMessageFont();
                     messageStyle = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, font = messageFont };
                 }
 
@@ -450,6 +582,8 @@ namespace SupermarketMotionComfort
 
         private void OnDisable()
         {
+            CloseCameraHeight();
+            ReleaseCameraHeight();
             analyzer?.Close();
             drawDot = false;
             ResetPose();
