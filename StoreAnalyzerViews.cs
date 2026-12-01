@@ -12,19 +12,22 @@ namespace SupermarketMotionComfort
     {
         private void Stock()
         {
+            SalesWindowButtons();
             GUILayout.BeginHorizontal();
             GUILayout.Label("手动预留资金 $", GUILayout.Width(114));
             reserveText = GUILayout.TextField(reserveText, GUILayout.Width(110));
             if (GUILayout.Button("计算采购草稿", GUILayout.Width(135)))
             {
-                if (string.IsNullOrWhiteSpace(reserveText))
-                    reserve = 0;
-                else if (decimal.TryParse(reserveText, NumberStyles.Number, CultureInfo.InvariantCulture, out var dollars) &&
+                string entered = string.IsNullOrWhiteSpace(reserveText) ? "0" : reserveText;
+                if (decimal.TryParse(entered, NumberStyles.Number, CultureInfo.InvariantCulture, out var dollars) &&
                     dollars >= 0 && dollars < 1e10m)
+                {
                     reserve = (long)Math.Round(dollars * 100m);
+                    if (!SafeRefresh())
+                        restock = data.Restocking(reserve, period);
+                }
                 else
                     message = "请输入有效的预留金额。";
-                restock = data.Restocking(reserve, period);
             }
             if (GUILayout.Button("复制采购草稿", GUILayout.Width(139)))
             {
@@ -33,59 +36,74 @@ namespace SupermarketMotionComfort
                 message = restock.Any(x => x.Boxes > 0) ? "采购草稿已复制。" : "草稿暂无需要采购的商品。";
             }
             GUILayout.EndHorizontal();
-            GUILayout.Label($"采购预算 {Money(Math.Max(0, data.CashCents - data.UpcomingBillsCents - reserve))}　草稿总额 {Money(restock.Sum(x => x.CostCents))}", heading);
-            GUILayout.Label("优先用现有库存补架，预计缺货时再把整箱采购加入草稿。", note);
+            GUILayout.Label($"采购预算 {Money(data.PurchaseBudget(reserve))}　草稿总额 {Money(restock.Sum(x => x.CostCents))}", heading);
+            GUILayout.Label("按近期日均销量备足一天，再留 25% 余量。先用架上、仓库和手持库存，缺口按整箱采购。", note);
+            if (!data.Sales(period).Any(row => row.ForecastRate.HasValue))
+                GUILayout.Label(SalesHelp(data.Snapshot.GuestSalesHistory) + " 当前先按空架和缺货反馈安排。", caption);
+            if (restock.Length == 0)
+                GUILayout.Label("当前没有需要补货或采购的商品。", note);
             foreach (var row in Page(restock))
             {
                 var item = row.Item;
-                string action = row.NeedsShelf ? $"分配货位 · 货架类别 {item.Container?.ToString() ?? "未知"}"
-                    : ((row.Move > 0 ? $"从现有库存搬 {row.Move} 件　" : "") +
-                      (row.Boxes > 0 ? $"采购 {row.Boxes} 箱 {Money(row.CostCents)}" :
-                      row.NeedsPurchase ? "预算不足" : item.InTransit > 0 ? $"手持 {item.InTransit} 件" : "等待补货"));
-                GUILayout.Label($"#{item.Id} {item.Name} · 架上 {item.Shelf}/{(item.Capacity > 0 ? item.Capacity.ToString() : "—")} · 后备 {item.Warehouse}" +
-                    (row.DaysLeft.HasValue ? $" · 架上约可卖 {row.DaysLeft.Value:0.0} 天" : "") + "    " + action, note);
+                GUILayout.BeginVertical(card);
+                GUILayout.Label($"#{item.Id} {item.Name} · 架上 {item.Shelf}/{(item.Capacity > 0 ? item.Capacity.ToString() : "—")} · 后备 {item.Warehouse} · 手持 {item.InTransit}", note);
+                string sales = row.Sales.DailyRate.HasValue
+                    ? $"日均 {row.Sales.DailyRate:0.0} 件（{row.Sales.ObservedDays}/{row.Sales.WindowDays} 天） · " : "";
+                string target = row.TargetStock > 0 ? $"目标 {row.TargetStock} 件 · " : "";
+                GUILayout.Label(sales + target + row.Basis + " · " + RestockAction(row), caption);
+                GUILayout.EndVertical();
             }
         }
 
-        private void Trends()
+        private void SalesWindowButtons()
         {
-            GUILayout.BeginHorizontal();
             int nextWindow = GUILayout.Toolbar(period == 3 ? 0 : 1, new[] { "近 3 个游戏日", "近 7 个游戏日" }, GUILayout.Width(300));
-            int days = nextWindow == 0 ? 3 : 7;
+            int days = nextWindow == 0 ? 3 : DefaultSalesWindow;
             if (days != period)
             {
                 period = days;
                 restock = data.Restocking(reserve, period);
                 page = 0;
             }
+        }
+
+        private static string SalesHelp(GuestSales.SalesData history) => history?.FromHostSave == true
+            ? (history.HostReadFailed ? "本机结算记录暂时无法读取。" : "所选时段还没有可用的结算销量。")
+            : "所选时段的销量样本不足。访客可在分析台按 F10 快读销量。";
+
+        private void Trends()
+        {
+            GUILayout.BeginHorizontal();
+            SalesWindowButtons();
             Search(240);
             GUILayout.EndHorizontal();
             var selected = data.Products.FirstOrDefault(x => x.Id == trendId);
             if (selected != null)
                 DrawSeries(selected);
             var history = data.Snapshot.GuestSalesHistory;
-            if (history == null || history.ProductDays.Length == 0)
-                GUILayout.Label("近几天的逐商品历史尚未采到。访客可在统计桌按 F10 读取。", note);
-            GUILayout.Label("只汇总已返回的营业日。装袋和顾客反馈是当前会话观察值。", note);
-            var entries = data.Products.Where(Match).OrderByDescending(p => p.Recent(data.Day, period).Sum(day => day.SoldUnits ?? 0))
-                .ThenByDescending(p => p.Expensive + p.Missing).ToArray();
-            var observations = Rows(data.Report["guestSalesHistory"], "checkoutPackingCounts")
-                .Where(x => (int?)x["day"] == data.Day).ToLookup(x => (int?)x["productId"]);
-            foreach (var item in Page(entries))
+            var ranked = data.Sales(period);
+            int knownProducts = ranked.Count(row => row.ObservedDays > 0);
+            GUILayout.Label(knownProducts > 0
+                ? $"畅销排行按已结算件数排序 · 销量覆盖 {knownProducts}/{ranked.Length} 种商品。"
+                : SalesHelp(history) + (history?.FromHostSave == true ? " 下方按今日成交排序。" : " 下方按本机观察到的装袋数排序。"), note);
+            if (history?.FromHostSave != true)
+                GUILayout.Label("装袋计数来自当前会话。", caption);
+            var entries = ranked.Where(row => Match(row.Item)).ToArray();
+            foreach (var row in Page(entries))
             {
+                var item = row.Item;
                 var recent = item.Recent(data.Day, period);
-                int known = recent.Count(x => x.SoldUnits.HasValue);
-                var shopScans = observations[item.Id].Sum(x => (int?)x["observed"] ?? 0);
                 GUILayout.BeginHorizontal();
                 if (GUILayout.Button($"#{item.Id} {item.Name}", GUILayout.Width(224)))
                     trendId = item.Id;
-                GUILayout.Label($"销量 {Sum(recent.Select(x => x.SoldUnits))} / {known} 天", GUILayout.Width(120));
+                GUILayout.Label($"销量 {(row.ObservedDays > 0 ? row.Units.ToString("0") : "—")} · {row.ObservedDays}/{row.WindowDays} 天", GUILayout.Width(145));
                 GUILayout.Label("销售额 " + Sum(recent.Select(x => x.SalesRevenue)), GUILayout.Width(100));
-                GUILayout.Label("进货 " + Sum(recent.Select(x => x.PurchasedUnits)) + " 件", GUILayout.Width(94));
-                GUILayout.Label("成本 " + Sum(recent.Select(x => x.PurchaseCost)), GUILayout.Width(92));
-                string flag = known == period && item.Shelf > 0 && item.Warehouse > 0 &&
-                    item.Expensive == 0 && item.Missing == 0 && recent.Sum(x => x.SoldUnits ?? 0) == 0 ? " · 低动销候选" : "";
-                GUILayout.Label($"装袋 {shopScans} · 嫌贵 {item.Expensive} · 找不到 {item.Missing}" + flag, note);
+                GUILayout.Label("进货 " + Sum(recent.Select(x => x.PurchasedUnits)), GUILayout.Width(80));
+                GUILayout.Label("成本 " + Sum(recent.Select(x => x.PurchaseCost)), GUILayout.Width(75));
+                string today = history?.FromHostSave == true ? $"今日成交 {item.SoldToday?.ToString() ?? "—"}" : $"装袋 {item.PackedToday}";
+                string flag = row.WindowDays > 0 && row.ObservedDays == row.WindowDays && row.Units == 0 &&
+                    item.Shelf > 0 && item.Warehouse > 0 && item.Expensive == 0 && item.Missing == 0 ? " · 低动销候选" : "";
+                GUILayout.Label($"{today} · 嫌贵 {item.Expensive} · 找不到 {item.Missing}" + flag, note);
                 GUILayout.EndHorizontal();
             }
         }

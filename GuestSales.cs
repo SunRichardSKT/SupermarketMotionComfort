@@ -13,9 +13,10 @@ namespace SupermarketMotionComfort
 {
     internal sealed class GuestSales
     {
+        internal const string UnitsSoldKey = "statproductsSoldList";
         private static readonly string[] ProductMetrics =
         {
-            "statproductsSoldList", "statrevenuePerProductSoldList",
+            UnitsSoldKey, "statrevenuePerProductSoldList",
             "statproductsAcquiredList", "statcostPerProductAcquiredList"
         };
         private const int EventLimit = 50000;
@@ -44,6 +45,7 @@ namespace SupermarketMotionComfort
         private int batchDay, batchRange, batchTotal, batchReceived, consecutiveTimeouts;
         private int noReplyCount;
         private float nextRequestTime;
+        private bool batchSalesOnly;
         private bool issuing;
         private Action<string> notify;
 
@@ -105,7 +107,8 @@ namespace SupermarketMotionComfort
             }
             if (Time.unscaledTime < nextRequestTime)
                 return;
-            while (batch.Count > 0 && requests.ContainsKey((batchDesk.GetInstanceID(), batch.Peek().ResponseKey)))
+            while (batch.Count > 0 && (HasRange(batch.Peek(), batchDay, batchRange) ||
+                requests.ContainsKey((batchDesk.GetInstanceID(), batch.Peek().ResponseKey))))
                 batch.Dequeue();
             if (batch.Count == 0)
             {
@@ -125,7 +128,8 @@ namespace SupermarketMotionComfort
             try
             {
                 batchDesk.RequestStatisticsData(player.gameObject, query.Key, Math.Max(0, query.Product));
-                nextRequestTime = Time.unscaledTime + 0.85f;
+                // Keep a single request in flight. The unmodded host reads its save for each query.
+                nextRequestTime = Time.unscaledTime + (batchSalesOnly ? 0.35f : 0.85f);
                 if (awaiting == null)
                     Stop("统计桌无法发起读取");
             }
@@ -137,7 +141,7 @@ namespace SupermarketMotionComfort
             finally { issuing = false; }
         }
 
-        public void ToggleRead(Action<string> onStatus)
+        public void ToggleRead(bool full, Action<string> onStatus)
         {
             notify = onStatus;
             if (batch != null)
@@ -145,9 +149,19 @@ namespace SupermarketMotionComfort
                 Stop("已暂停统计桌读取，按 F9 导出目前的数据");
                 return;
             }
-            if (!deskHooksReady || !EnsureSession())
+            if (!EnsureSession(false))
             {
-                notify("此功能需在访客店铺的统计桌中使用");
+                notify("请进入店铺并等待加载完成");
+                return;
+            }
+            if (store.isServer)
+            {
+                notify("房主可直接按 F7 看销量，按 F9 导出");
+                return;
+            }
+            if (!deskHooksReady)
+            {
+                notify("此版本无法读取原生统计桌");
                 return;
             }
             var desk = NetworkClient.spawned.Values.Where(identity => identity)
@@ -172,14 +186,15 @@ namespace SupermarketMotionComfort
 
             batchDay = desk.whichInitialDayRequested;
             batchRange = desk.amountOfDaysRequested;
-            // Match the game’s enabled product buttons and collect the desk’s own store charts.
+            batchSalesOnly = !full;
+            var observedToday = scans.Where(scan => scan.Day == store.gameDay).GroupBy(scan => scan.ProductId)
+                .ToDictionary(group => group.Key, group => group.Count());
             var productIds = listing.availableProducts.Distinct().Where(id => id >= 0 && id < listing.productsData.Length - 6)
-                .OrderBy(id => id).ToArray();
-            var productQueries = productIds.SelectMany(id => ProductMetrics.Select(key => new Query(key, id)));
-            var storeQueries = (desk.statKeyReferences ?? Array.Empty<string>()).Where(key => !string.IsNullOrEmpty(key) &&
-                !key.Contains("List")).Distinct().Select(key => new Query(key, -1));
+                .OrderByDescending(id => observedToday.TryGetValue(id, out int count) ? count : 0)
+                .ThenBy(id => id).ToArray();
             int deskId = desk.GetInstanceID();
-            var remaining = productQueries.Concat(storeQueries).Where(query => !gathered.Contains((query, batchDay, batchRange))).ToArray();
+            var remaining = Queries(productIds, desk.statKeyReferences, full)
+                .Where(query => !HasRange(query, batchDay, batchRange)).ToArray();
             batch = new Queue<Query>(remaining.Where(query => !requests.ContainsKey((deskId, query.ResponseKey))));
             batchTotal = batch.Count;
             batchReceived = consecutiveTimeouts = 0;
@@ -190,7 +205,30 @@ namespace SupermarketMotionComfort
             }
             batchDesk = desk;
             nextRequestTime = Time.unscaledTime;
-            notify($"读取统计桌，共 {batchTotal} 项 · F10 暂停");
+            notify($"{(full ? "读取完整统计" : "快速读取销量")} · 共 {batchTotal} 项 · F10 暂停");
+        }
+
+        private static IEnumerable<Query> Queries(int[] productIds, string[] storeKeys, bool full)
+        {
+            if (!full)
+                return productIds.Select(id => new Query(UnitsSoldKey, id));
+            var productQueries = ProductMetrics.SelectMany(metric => productIds.Select(id => new Query(metric, id)));
+            var storeQueries = (storeKeys ?? Array.Empty<string>()).Where(key => !string.IsNullOrEmpty(key) &&
+                !key.Contains("List")).Distinct().Select(key => new Query(key, -1));
+            return productQueries.Concat(storeQueries);
+        }
+
+        private bool HasRange(Query query, int end, int range)
+        {
+            if (gathered.Contains((query, end, range)))
+                return true;
+            if (query.Key != UnitsSoldKey)
+                return false;
+            int start = Math.Min(999, Math.Max(1, end - range));
+            for (int day = start; day <= end; day++)
+                if (!history.TryGetValue((day, query.Product), out var row) || !row.SoldUnits.HasValue)
+                    return false;
+            return true;
         }
 
         private void Stop(string reason)
@@ -303,7 +341,7 @@ namespace SupermarketMotionComfort
             return !pending.ForBatch;
         }
 
-        private static string ProductLabel(int id)
+        internal static string ProductLabel(int id)
         {
             string key = "product" + id;
             var locale = LocalizationManager.instance;
@@ -326,6 +364,8 @@ namespace SupermarketMotionComfort
                     !decimal.TryParse(value.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out amount))
                     continue;
                 var query = pending.Query;
+                if (query.Key == UnitsSoldKey && (amount < 0 || amount > int.MaxValue || amount != decimal.Truncate(amount)))
+                    continue;
                 if (query.Product < 0)
                     storeHistory[(day, query.Key)] = amount;
                 else
@@ -494,7 +534,7 @@ namespace SupermarketMotionComfort
             {
                 switch (key)
                 {
-                    case "statproductsSoldList": SoldUnits = value; break;
+                    case UnitsSoldKey: SoldUnits = value; break;
                     case "statrevenuePerProductSoldList": SalesRevenue = value; break;
                     case "statproductsAcquiredList": PurchasedUnits = value; break;
                     case "statcostPerProductAcquiredList": PurchaseCost = value; break;
@@ -515,12 +555,13 @@ namespace SupermarketMotionComfort
         internal sealed class SalesData
         {
             public string SessionFrom;
-            public bool StatisticsDeskAvailable, CanReadStatisticsDesk, ObservesCheckoutPacking, ReadingInProgress;
+            public bool FromHostSave, HostReadFailed, StatisticsDeskAvailable, CanReadStatisticsDesk, ObservesCheckoutPacking, ReadingInProgress;
             public int HistoryQueriesReceived, HistoryRequestsTimedOut, OmittedOlderObservations;
-            public ProductDay[] ProductDays;
-            public object[] StoreDays, EndOfDaySummaries, CheckoutPackingCounts;
+            public ProductDay[] ProductDays = Array.Empty<ProductDay>();
+            public object[] StoreDays = Array.Empty<object>(), EndOfDaySummaries = Array.Empty<object>(),
+                CheckoutPackingCounts = Array.Empty<object>();
             [Newtonsoft.Json.JsonIgnore]
-            public Scan[] CheckoutObservations;
+            public Scan[] CheckoutObservations = Array.Empty<Scan>();
         }
     }
 }

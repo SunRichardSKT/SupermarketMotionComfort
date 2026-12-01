@@ -96,9 +96,9 @@ namespace SupermarketMotionComfort
             snapshot.Layout = CaptureLayout(game, layout, npc, visibleObjects, inventory);
             snapshot.Staff = CaptureStaff(game.isServer, npc, visibleObjects, inventory);
             snapshot.GuestVisibleDetails = CaptureVisibleDetails(visibleObjects, inventory);
-            snapshot.GuestSalesHistory = GuestSales.Snapshot();
+            snapshot.GuestSalesHistory = game.isServer ? HostSales.Capture(game, listing) : GuestSales.Snapshot();
             snapshot.ProductFeedback = GuestSales.CaptureFeedback();
-            snapshot.Products = CaptureProducts(game, listing, inventory);
+            snapshot.Products = CaptureProducts(game, listing, inventory, snapshot.GuestSalesHistory);
             if (game.isServer)
                 snapshot.Today = new
                 {
@@ -293,9 +293,12 @@ namespace SupermarketMotionComfort
             return (IntAt(entries, 0) ?? -1, At(entries, entries.Length >= 18 ? 9 : 6));
         }
 
-        private static object[] CaptureProducts(GameData game, ProductListing listing, Dictionary<int, InventoryCount> inventory)
+        private static object[] CaptureProducts(GameData game, ProductListing listing, Dictionary<int, InventoryCount> inventory,
+            GuestSales.SalesData history)
         {
             var orderable = new HashSet<int>(listing.availableProducts ?? new List<int>());
+            var previouslySold = new HashSet<int>((history?.ProductDays ?? Array.Empty<GuestSales.ProductDay>())
+                .Where(row => row.SoldUnits > 0).Select(row => row.ProductId));
             bool hasDemand = game.isServer || GuestSales.DemandKnown;
             var lastMissing = hasDemand || game.lastDaysNotFoundList?.Count > 0
                 ? new HashSet<int>(game.lastDaysNotFoundList ?? new List<int>()) : null;
@@ -312,7 +315,8 @@ namespace SupermarketMotionComfort
                 int? sold = stats ? At(stats.productsSold, id) : null;
                 bool missed = lastMissing?.Contains(id) == true;
                 bool tooExpensive = lastExpensive?.Contains(id) == true;
-                if (!orderable.Contains(id) && !units.HasStock && sold.GetValueOrDefault() == 0 && !missed && !tooExpensive)
+                if (!orderable.Contains(id) && !units.HasStock && sold.GetValueOrDefault() == 0 &&
+                    !previouslySold.Contains(id) && !missed && !tooExpensive)
                     continue;
 
                 float? multiplier = At(listing.tierInflation, product.productTier);

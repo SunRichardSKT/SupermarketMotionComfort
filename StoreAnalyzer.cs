@@ -36,7 +36,7 @@ namespace SupermarketMotionComfort
         private GUISkin skin;
         private GUIStyle heading, note;
         private Vector2 scroll;
-        private int tab, page, mode, rounding, priceFilter, period = 3, aimedId = -1, trendId = -1;
+        private int tab, page, mode, rounding, priceFilter, period = DefaultSalesWindow, aimedId = -1, trendId = -1;
         private string filter = "", reserveText = "", message = "";
         private long reserve;
         private int? group;
@@ -44,6 +44,8 @@ namespace SupermarketMotionComfort
 
         public StoreAnalyzer(ManualLogSource log) { this.log = log; }
         public static bool IsOpen => visible != null;
+        public int SalesWindow => period;
+        public long RestockReserve => reserve;
 
         public void Tick()
         {
@@ -297,7 +299,7 @@ namespace SupermarketMotionComfort
             GUILayout.Label($"当日已观察到 · 嫌贵 {data.Products.Sum(x => x.Expensive)} 次 · 找不到 {data.Products.Sum(x => x.Missing)} 次", note);
             var history = data.Snapshot.GuestSalesHistory;
             GUILayout.Label(history == null || history.ProductDays.Length == 0
-                ? "目前没有逐商品历史。访客可在原生统计桌按 F10 读取。"
+                ? SalesHelp(history)
                 : $"已读取 {history.ProductDays.Select(x => x.Day).Distinct().Count()} 个营业日的逐商品数据，覆盖范围见销售趋势。", note);
         }
 

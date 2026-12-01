@@ -12,7 +12,7 @@ $dotnet = (Get-Command dotnet -CommandType Application).Source
 $sdk = (& $dotnet --list-sdks | Select-Object -Last 1) -replace ' .*', ''
 $compiler = Join-Path (Split-Path $dotnet) "sdk\$sdk\Roslyn\bincore\csc.dll"
 $references = @(
-    'mscorlib', 'System', 'System.Core', 'netstandard', 'Assembly-CSharp', 'Mirror', 'Newtonsoft.Json', 'Unity.TextMeshPro', 'PlayMaker',
+    'mscorlib', 'System', 'System.Core', 'netstandard', 'Assembly-CSharp', 'Assembly-CSharp-firstpass', 'Mirror', 'Newtonsoft.Json', 'Unity.TextMeshPro', 'PlayMaker',
     'Unity.StarterAssets', 'Cinemachine', 'UnityEngine', 'UnityEngine.CoreModule',
     'UnityEngine.IMGUIModule', 'UnityEngine.InputLegacyModule', 'UnityEngine.UIModule', 'UnityEngine.PhysicsModule',
     'UnityEngine.TextRenderingModule', 'UnityEngine.UI',

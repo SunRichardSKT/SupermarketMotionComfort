@@ -85,7 +85,7 @@ namespace SupermarketMotionComfort
             reportKey = Config.Bind("Reports", "ExportKey", KeyCode.F9,
                 "Export a store snapshot for AI. Shift opens the newest finished report folder.");
             statisticsKey = Config.Bind("Reports", "StatisticsDeskKey", KeyCode.F10,
-                "Start or pause reading the open in-game statistics desk as a guest.");
+                "F10 reads guest sales quickly. Hold Shift to also read revenue, purchases, cost and store charts.");
             analyzerKey = Config.Bind("Reports", "AnalyzerKey", KeyCode.F7, "Open or close the in-game store analyzer.");
 
             instance = this;
@@ -190,7 +190,7 @@ namespace SupermarketMotionComfort
             {
                 guestSales.Tick(ShowReportStatus);
                 if (Application.isFocused && Input.GetKeyDown(statisticsKey.Value))
-                    guestSales.ToggleRead(ShowReportStatus);
+                    guestSales.ToggleRead(Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift), ShowReportStatus);
             }
             catch (Exception error)
             {
@@ -242,7 +242,9 @@ namespace SupermarketMotionComfort
                     ShowMessage("请进入店铺并等待加载完成", false);
                     return;
                 }
-                reportJob = Task.Run(() => StoreReport.Write(snapshot));
+                int salesWindow = analyzer.SalesWindow;
+                long reserve = analyzer.RestockReserve;
+                reportJob = Task.Run(() => StoreReport.Write(snapshot, salesWindow, reserve));
             }
             catch (Exception error)
             {
